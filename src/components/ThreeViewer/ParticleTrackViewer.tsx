@@ -1,8 +1,13 @@
-import React, { useMemo, useRef } from 'react';
-import { Canvas, useFrame } from '@react-three/fiber';
+import React, { useMemo, useRef, forwardRef, useImperativeHandle } from 'react';
+import { Canvas, useFrame, useThree } from '@react-three/fiber';
 import { OrbitControls, Stars, PerspectiveCamera } from '@react-three/drei';
 import * as THREE from 'three';
 import { ParticleTrack, DeviceStructure, LayerInfo } from '../../types';
+
+export interface ParticleTrackViewerHandle {
+  getCanvas: () => HTMLCanvasElement | null;
+  captureScreenshot: () => string | null;
+}
 
 interface DeviceLayerProps {
   layer: LayerInfo;
@@ -122,21 +127,52 @@ interface ParticleTrackViewerProps {
   height?: string;
 }
 
-export const ParticleTrackViewer: React.FC<ParticleTrackViewerProps> = ({
-  tracks,
-  structure,
-  height = '400px',
-}) => {
-  return (
-    <div
-      className="w-full rounded-lg overflow-hidden bg-slate-950 border border-slate-700"
-      style={{ height }}
-    >
-      <Canvas gl={{ antialias: true, alpha: false }}>
-        <color attach="background" args={['#020617']} />
-        <fog attach="fog" args={['#020617', 20, 60]} />
-        <Scene tracks={tracks} structure={structure} />
-      </Canvas>
-    </div>
-  );
-};
+export const ParticleTrackViewer = forwardRef<ParticleTrackViewerHandle, ParticleTrackViewerProps>(
+  ({ tracks, structure, height = '400px' }, ref) => {
+    const containerRef = useRef<HTMLDivElement>(null);
+    const canvasRef = useRef<HTMLCanvasElement | null>(null);
+
+    useImperativeHandle(ref, () => ({
+      getCanvas: () => canvasRef.current,
+      captureScreenshot: () => {
+        if (canvasRef.current) {
+          try {
+            return canvasRef.current.toDataURL('image/png');
+          } catch (e) {
+            console.error('截图失败:', e);
+            return null;
+          }
+        }
+        return null;
+      },
+    }));
+
+    const handleCreated = (state: { gl: THREE.WebGLRenderer }) => {
+      canvasRef.current = state.gl.domElement;
+    };
+
+    return (
+      <div
+        ref={containerRef}
+        className="w-full rounded-lg overflow-hidden bg-slate-950 border border-slate-700"
+        style={{ height }}
+      >
+        <Canvas
+          gl={{ 
+            antialias: true, 
+            alpha: false,
+            preserveDrawingBuffer: true,
+            powerPreference: 'high-performance',
+          }}
+          onCreated={handleCreated}
+        >
+          <color attach="background" args={['#020617']} />
+          <fog attach="fog" args={['#020617', 20, 60]} />
+          <Scene tracks={tracks} structure={structure} />
+        </Canvas>
+      </div>
+    );
+  }
+);
+
+ParticleTrackViewer.displayName = 'ParticleTrackViewer';
