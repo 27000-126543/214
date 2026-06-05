@@ -197,10 +197,17 @@ export const TaskCreatePage: React.FC = () => {
   };
 
   const handleSubmit = async () => {
-    if (!selectedDevice || !currentUser) {
-      console.warn('⚠️ 缺少必要信息:', { selectedDevice: !!selectedDevice, currentUser: !!currentUser });
+    if (!selectedDevice) {
+      console.warn('⚠️ 缺少必要信息: 未选择器件');
       return;
     }
+
+    const effectiveUser = currentUser || {
+      id: 'default-user',
+      name: '默认用户',
+      email: 'default@example.com',
+      role: 'engineer' as const,
+    };
 
     console.log('🚀 开始提交任务...');
     setIsUploading(true);
@@ -217,8 +224,8 @@ export const TaskCreatePage: React.FC = () => {
         flux,
         totalFluence,
         targetErrorRate,
-        createdBy: currentUser.id,
-        createdByName: currentUser.name,
+        createdBy: effectiveUser.id,
+        createdByName: effectiveUser.name,
       };
 
       if (uploadedFile) {
@@ -260,8 +267,8 @@ export const TaskCreatePage: React.FC = () => {
           totalFluence,
         },
         targetErrorRate,
-        currentUser.id,
-        currentUser.name
+        effectiveUser.id,
+        effectiveUser.name
       );
 
       console.log('✅ 任务创建成功，任务ID:', newTask.id);

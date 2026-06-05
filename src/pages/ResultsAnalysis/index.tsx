@@ -141,7 +141,9 @@ export const ResultsAnalysisPage: React.FC = () => {
   const generatePDF = async () => {
     if (!currentTask) return;
     
+    console.log('📄 开始生成PDF报告...');
     setGeneratingPDF(true);
+    
     try {
       const pdf = new jsPDF('p', 'mm', 'a4');
       const pageWidth = pdf.internal.pageSize.getWidth();
@@ -150,6 +152,7 @@ export const ResultsAnalysisPage: React.FC = () => {
       const contentWidth = pageWidth - margin * 2;
       let yPosition = margin;
 
+      console.log('📝 添加封面和标题...');
       pdf.setFont('helvetica', 'bold');
       pdf.setFontSize(20);
       pdf.setTextColor(15, 23, 42);
@@ -163,6 +166,7 @@ export const ResultsAnalysisPage: React.FC = () => {
       pdf.text(`生成时间: ${new Date().toLocaleString('zh-CN')}`, pageWidth / 2, yPosition, { align: 'center' });
       yPosition += 15;
 
+      console.log('📊 添加参数概览...');
       pdf.setFont('helvetica', 'bold');
       pdf.setFontSize(14);
       pdf.setTextColor(15, 23, 42);
@@ -186,6 +190,7 @@ export const ResultsAnalysisPage: React.FC = () => {
       });
       yPosition += 8;
 
+      console.log('📈 添加性能指标...');
       pdf.setFont('helvetica', 'bold');
       pdf.setFontSize(14);
       pdf.setTextColor(15, 23, 42);
@@ -225,6 +230,7 @@ export const ResultsAnalysisPage: React.FC = () => {
       yPosition += 45;
 
       if (tracks.length > 0) {
+        console.log('🎨 添加粒子径迹3D截图...');
         pdf.addPage();
         yPosition = margin;
 
@@ -238,19 +244,32 @@ export const ResultsAnalysisPage: React.FC = () => {
         let trackImgHeight = 80;
 
         if (trackViewerRef.current) {
+          console.log('📸 使用ParticleTrackViewer.captureScreenshot()获取截图...');
           trackImgData = trackViewerRef.current.captureScreenshot();
+          if (trackImgData) {
+            console.log('✅ 3D截图获取成功，长度:', trackImgData.length);
+          } else {
+            console.log('⚠️  3D截图为空，尝试html2canvas...');
+          }
         }
 
         if (!trackImgData && trackContainerRef.current) {
-          const trackCanvas = await html2canvas(trackContainerRef.current, {
-            backgroundColor: '#020617',
-            scale: 1.5,
-            useCORS: true,
-            logging: false,
-            ignoreElements: (element) => element.tagName === 'CANVAS' && element instanceof HTMLCanvasElement,
-          });
-          trackImgData = trackCanvas.toDataURL('image/png');
-          trackImgHeight = (trackCanvas.height * contentWidth) / trackCanvas.width;
+          console.log('📸 使用html2canvas截取3D视图容器...');
+          try {
+            const trackCanvas = await html2canvas(trackContainerRef.current, {
+              backgroundColor: '#020617',
+              scale: 1.5,
+              useCORS: true,
+              logging: false,
+              allowTaint: true,
+              foreignObjectRendering: false,
+            });
+            trackImgData = trackCanvas.toDataURL('image/png');
+            trackImgHeight = (trackCanvas.height * contentWidth) / trackCanvas.width;
+            console.log('✅ html2canvas截图成功');
+          } catch (e) {
+            console.error('❌ html2canvas失败:', e);
+          }
         }
 
         if (trackImgData) {
@@ -263,9 +282,12 @@ export const ResultsAnalysisPage: React.FC = () => {
           if (img.width > 0 && img.height > 0) {
             trackImgHeight = (img.height * contentWidth) / img.width;
           }
-          pdf.addImage(trackImgData, 'PNG', margin, yPosition, contentWidth, Math.min(trackImgHeight, 120));
-          yPosition += Math.min(trackImgHeight, 120) + 10;
+          const finalHeight = Math.min(trackImgHeight, 120);
+          console.log(`🖼️  3D图片尺寸: ${img.width}x${img.height}, 显示高度: ${finalHeight}mm`);
+          pdf.addImage(trackImgData, 'PNG', margin, yPosition, contentWidth, finalHeight);
+          yPosition += finalHeight + 10;
         } else {
+          console.log('⚠️  无法获取3D截图，使用占位文本');
           pdf.setFont('helvetica', 'normal');
           pdf.setFontSize(11);
           pdf.setTextColor(100, 116, 139);
@@ -274,6 +296,7 @@ export const ResultsAnalysisPage: React.FC = () => {
         }
       }
 
+      console.log('📊 添加能量沉积分布图...');
       if (energyChartRef.current) {
         if (yPosition + 120 > pageHeight - margin) {
           pdf.addPage();
@@ -289,24 +312,35 @@ export const ResultsAnalysisPage: React.FC = () => {
         let energyImgData: string | null = null;
         
         if (energyChartInstanceRef.current) {
+          console.log('📸 使用ECharts.getDataURL()获取图表截图...');
           try {
             energyImgData = energyChartInstanceRef.current.getDataURL({
               pixelRatio: 2,
               backgroundColor: '#0f172a',
             });
+            if (energyImgData) {
+              console.log('✅ ECharts截图获取成功');
+            }
           } catch (e) {
-            console.log('ECharts getDataURL失败，使用html2canvas:', e);
+            console.log('⚠️  ECharts getDataURL失败，使用html2canvas:', e);
           }
         }
 
-        if (!energyImgData) {
-          const energyCanvas = await html2canvas(energyChartRef.current, {
-            backgroundColor: '#0f172a',
-            scale: 1.5,
-            useCORS: true,
-            logging: false,
-          });
-          energyImgData = energyCanvas.toDataURL('image/png');
+        if (!energyImgData && energyChartRef.current) {
+          console.log('📸 使用html2canvas截取ECharts图表...');
+          try {
+            const energyCanvas = await html2canvas(energyChartRef.current, {
+              backgroundColor: '#0f172a',
+              scale: 1.5,
+              useCORS: true,
+              logging: false,
+              allowTaint: true,
+            });
+            energyImgData = energyCanvas.toDataURL('image/png');
+            console.log('✅ html2canvas ECharts截图成功');
+          } catch (e) {
+            console.error('❌ html2canvas ECharts失败:', e);
+          }
         }
 
         if (energyImgData) {
@@ -317,11 +351,14 @@ export const ResultsAnalysisPage: React.FC = () => {
             img.onerror = resolve;
           });
           const energyImgHeight = (img.height * contentWidth) / img.width;
-          pdf.addImage(energyImgData, 'PNG', margin, yPosition, contentWidth, Math.min(energyImgHeight, 100));
-          yPosition += Math.min(energyImgHeight, 100) + 10;
+          const finalHeight = Math.min(energyImgHeight, 100);
+          console.log(`🖼️  能量分布图尺寸: ${img.width}x${img.height}, 显示高度: ${finalHeight}mm`);
+          pdf.addImage(energyImgData, 'PNG', margin, yPosition, contentWidth, finalHeight);
+          yPosition += finalHeight + 10;
         }
       }
 
+      console.log('🛡️  添加加固措施...');
       if (yPosition + 60 > pageHeight - margin) {
         pdf.addPage();
         yPosition = margin;
@@ -347,10 +384,13 @@ export const ResultsAnalysisPage: React.FC = () => {
         yPosition += 22;
       });
 
-      pdf.save(`辐射效应模拟报告-${currentTask.name}-${Date.now()}.pdf`);
+      const fileName = `辐射效应模拟报告-${currentTask.name}-${Date.now()}.pdf`;
+      console.log('💾 保存PDF文件:', fileName);
+      pdf.save(fileName);
+      console.log('✅ PDF生成完成！');
     } catch (error) {
-      console.error('PDF生成失败:', error);
-      alert('PDF生成失败，请重试');
+      console.error('❌ PDF生成失败:', error);
+      alert('PDF生成失败，请重试。错误信息: ' + (error as Error).message);
     } finally {
       setGeneratingPDF(false);
     }
