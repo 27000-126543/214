@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useState, useMemo, useRef } from 'react';
 import { useParams, Link, useNavigate } from 'react-router-dom';
 import {
   Play,
@@ -12,6 +12,8 @@ import {
   Cpu,
   Zap,
   AlertTriangle,
+  CheckCircle2,
+  XCircle,
 } from 'lucide-react';
 import ReactECharts from 'echarts-for-react';
 import { useTaskStore } from '../../stores/useTaskStore';
@@ -19,7 +21,7 @@ import { useAuthStore } from '../../stores/useAuthStore';
 import { StatusBadge } from '../../components/StatusBadge';
 import { ProgressRing } from '../../components/ProgressRing';
 import { Timeline } from '../../components/Timeline';
-import { PARTICLE_TYPE_LABELS } from '../../types';
+import { PARTICLE_TYPE_LABELS, TASK_STATUS_LABELS } from '../../types';
 
 export const TaskDetailPage: React.FC = () => {
   const { id } = useParams<{ id: string }>();
@@ -28,13 +30,16 @@ export const TaskDetailPage: React.FC = () => {
     currentTask,
     currentSimulation,
     hardeningIterations,
+    chargeHistory,
     setCurrentTask,
     startSimulation,
-    updateSimulationProgress,
+    runSimulationStep,
     addAlert,
+    submitForApproval,
   } = useTaskStore();
   const { currentUser } = useAuthStore();
   const [simulating, setSimulating] = useState(false);
+  const simulationTimerRef = useRef<number | null>(null);
 
   useEffect(() => {
     if (id) {
@@ -43,76 +48,152 @@ export const TaskDetailPage: React.FC = () => {
   }, [id, setCurrentTask]);
 
   useEffect(() => {
-    if (simulating && currentSimulation && currentSimulation.progress < 100) {
-      const timer = setInterval(() => {
-        if (currentSimulation) {
-          const newProgress = Math.min(currentSimulation.progress + Math.random() * 3, 100);
-          updateSimulationProgress(currentTask!.id, newProgress);
-
-          if (Math.random() > 0.9) {
-            addAlert({
-              taskId: currentTask!.id,
-              taskName: currentTask!.name,
-              level: Math.random() > 0.7 ? 'critical' : Math.random() > 0.5 ? 'danger' : 'warning',
-              message: '敏感节点电荷收集量接近阈值',
-              nodeId: 'n1',
-              nodeName: '存储单元A1',
-              chargeCollected: 0.16 + Math.random() * 0.05,
-              threshold: 0.15,
-              acknowledged: false,
-            });
-          }
-
-          if (newProgress >= 100) {
-            setSimulating(false);
-            clearInterval(timer);
+    if (simulating && currentTask && currentSimulation) {
+      simulationTimerRef.current = window.setInterval(() => {
+        const shouldContinue = runSimulationStep(currentTask.id);
+        if (!shouldContinue) {
+          setSimulating(false);
+          if (simulationTimerRef.current) {
+            clearInterval(simulationTimerRef.current);
           }
         }
-      }, 1000);
-      return () => clearInterval(timer);
+      }, 800);
+
+      return () => {
+        if (simulationTimerRef.current) {
+          clearInterval(simulationTimerRef.current);
+        }
+      };
     }
-  }, [simulating, currentSimulation, currentTask, updateSimulationProgress, addAlert]);
+  }, [simulating, currentTask, currentSimulation, runSimulationStep]);
 
   const handleStartSimulation = () => {
     if (currentTask) {
       startSimulation(currentTask.id);
-      setSimulating(true);
+      setTimeout(() => setSimulating(true), 1600);
     }
   };
 
-  const chargeChart = {
-    tooltip: { trigger: 'axis' },
-    grid: { left: '3%', right: '4%', bottom: '3%', containLabel: true },
-    xAxis: {
-      type: 'category',
-      data: currentSimulation?.chargeCollection.map(c => c.nodeName) || [],
-      axisLine: { lineStyle: { color: '#334155' } },
-      axisLabel: { color: '#94a3b8', fontSize: 10 },
-    },
-    yAxis: {
-      type: 'value',
-      name: '电荷 (fC)',
-      axisLine: { lineStyle: { color: '#334155' } },
-      axisLabel: { color: '#94a3b8', fontSize: 10 },
-      splitLine: { lineStyle: { color: '#1e293b' } },
-    },
-    series: [
-      {
-        name: '收集电荷',
-        type: 'bar',
-        data: currentSimulation?.chargeCollection.map(c => c.charge) || [],
-        itemStyle: {
-          color: (params: any) => {
-            const exceeded = currentSimulation?.chargeCollection[params.dataIndex]?.exceeded;
-            return exceeded ? '#ef4444' : '#3b82f6';
+  const handlePauseSimulation = () => {
+    setSimulating(false);
+    if (simulationTimerRef.current) {
+      clearInterval(simulationTimerRef.current);
+    }
+  };
+
+  const handleResumeSimulation = () => {
+    setSimulating(true);
+  };
+
+  const handleSubmitApproval = () => {
+    if (currentTask) {
+      submitForApproval(currentTask.id);
+    }
+  };
+
+  const chargeHistoryChart = useMemo(() => {
+    const timestamps = chargeHistory.map(h => 
+      new Date(h.timestamp).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit', second: '2-digit' })
+    );
+    
+    const series = chargeHistory.length > 0 && chargeHistory[0].charges
+      ? chargeHistory[0].charges.map((charge, nodeIndex) => ({
+          name: charge.nodeName,
+          type: 'line',
+          smooth: true,
+          symbol: 'circle',
+          symbolSize: 4,
+          lineStyle: { width: 2 },
+          data: chargeHistory.map(h => h.charges[nodeIndex]?.charge || 0),
+        }))
+      : [];
+
+    return {
+      tooltip: { trigger: 'axis' },
+      legend: {
+        data: series.map(s => s.name),
+        textStyle: { color: '#94a3b8', fontSize: 10 },
+        top: 0,
+      },
+      grid: { left: '3%', right: '4%', bottom: '3%', top: '15%', containLabel: true },
+      xAxis: {
+        type: 'category',
+        data: timestamps,
+        axisLine: { lineStyle: { color: '#334155' } },
+        axisLabel: { color: '#94a3b8', fontSize: 9, rotate: 30 },
+      },
+      yAxis: {
+        type: 'value',
+        name: '电荷 (fC)',
+        axisLine: { lineStyle: { color: '#334155' } },
+        axisLabel: { color: '#94a3b8', fontSize: 10 },
+        splitLine: { lineStyle: { color: '#1e293b' } },
+      },
+      series: [
+        ...series,
+        {
+          name: '阈值',
+          type: 'line',
+          lineStyle: { color: '#f59e0b', type: 'dashed', width: 1 },
+          symbol: 'none',
+          data: chargeHistory.map(() => 0.15),
+        },
+      ],
+    };
+  }, [chargeHistory]);
+
+  const chargeBarChart = useMemo(() => {
+    const charges = currentSimulation?.chargeCollection || [];
+    return {
+      tooltip: { trigger: 'axis' },
+      grid: { left: '3%', right: '4%', bottom: '3%', containLabel: true },
+      xAxis: {
+        type: 'category',
+        data: charges.map(c => c.nodeName),
+        axisLine: { lineStyle: { color: '#334155' } },
+        axisLabel: { color: '#94a3b8', fontSize: 10 },
+      },
+      yAxis: {
+        type: 'value',
+        name: '电荷 (fC)',
+        axisLine: { lineStyle: { color: '#334155' } },
+        axisLabel: { color: '#94a3b8', fontSize: 10 },
+        splitLine: { lineStyle: { color: '#1e293b' } },
+      },
+      series: [
+        {
+          name: '收集电荷',
+          type: 'bar',
+          data: charges.map(c => c.charge),
+          itemStyle: {
+            color: (params: any) => {
+              const exceeded = charges[params.dataIndex]?.exceeded;
+              return exceeded ? '#ef4444' : '#3b82f6';
+            },
+            borderRadius: [4, 4, 0, 0],
+          },
+          markLine: {
+            data: [{ yAxis: 0.15, name: '阈值', lineStyle: { color: '#f59e0b', type: 'dashed' } }],
+            label: { formatter: '阈值', color: '#f59e0b' },
           },
         },
-        markLine: {
-          data: [{ yAxis: 0.15, name: '阈值', lineStyle: { color: '#f59e0b', type: 'dashed' } }],
-        },
-      },
-    ],
-  };
+      ],
+    };
+  }, [currentSimulation?.chargeCollection]);
+
+  const statusFlow = [
+    { status: 'pending', label: '待提交' },
+    { status: 'model_verification', label: '模型校验' },
+    { status: 'transport_simulation', label: '输运模拟' },
+    { status: 'deposition_analysis', label: '沉积分析' },
+    { status: 'error_evaluation', label: '错误率评估' },
+    { status: 'hardening_iteration', label: '加固迭代' },
+    { status: 'completed', label: '完成' },
+  ];
+
+  const currentStatusIndex = currentTask 
+    ? statusFlow.findIndex(s => s.status === currentTask.status)
+    : -1;
 
   const tabs = [
     { id: 'monitor', label: '模拟监控', icon: Cpu },
@@ -139,7 +220,7 @@ export const TaskDetailPage: React.FC = () => {
           <ChevronRight className="w-5 h-5 rotate-180" />
         </button>
         <div className="flex-1">
-          <div className="flex items-center gap-3">
+          <div className="flex items-center gap-3 flex-wrap">
             <h1 className="text-2xl font-bold text-white">{currentTask.name}</h1>
             <StatusBadge status={currentTask.status} />
             {currentTask.isPaused && (
@@ -152,35 +233,98 @@ export const TaskDetailPage: React.FC = () => {
             {currentTask.device.name} · {PARTICLE_TYPE_LABELS[currentTask.radiationParams.particleType]}
           </p>
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-2 flex-wrap">
           {currentTask.status === 'pending' && (
             <button
               onClick={handleStartSimulation}
               disabled={simulating}
-              className="flex items-center gap-2 px-4 py-2 bg-gradient-to-r from-green-600 to-emerald-500 text-white rounded-lg hover:from-green-500 hover:to-emerald-400 transition-all disabled:opacity-50"
+              className="flex items-center gap-2 px-4 py-2 bg-gradient-to-r from-green-600 to-emerald-500 text-white rounded-lg hover:from-green-500 hover:to-emerald-400 transition-all disabled:opacity-50 shadow-lg shadow-green-600/30"
             >
               <Play className="w-4 h-4" />
               开始模拟
             </button>
           )}
-          {currentTask.status === 'transport_simulation' && !simulating && (
+          {currentTask.status !== 'pending' && currentTask.status !== 'completed' && currentTask.status !== 'exception' && (
+            <>
+              {!simulating ? (
+                <button
+                  onClick={handleResumeSimulation}
+                  className="flex items-center gap-2 px-4 py-2 bg-gradient-to-r from-blue-600 to-cyan-500 text-white rounded-lg hover:from-blue-500 hover:to-cyan-400 transition-all shadow-lg shadow-blue-600/30"
+                >
+                  <Play className="w-4 h-4" />
+                  继续模拟
+                </button>
+              ) : (
+                <button
+                  onClick={handlePauseSimulation}
+                  className="flex items-center gap-2 px-4 py-2 bg-slate-700 text-white rounded-lg hover:bg-slate-600 transition-colors"
+                >
+                  <Pause className="w-4 h-4" />
+                  暂停
+                </button>
+              )}
+            </>
+          )}
+          {currentTask.status === 'completed' && !currentTask.isPaused && (
             <button
-              onClick={handleStartSimulation}
-              className="flex items-center gap-2 px-4 py-2 bg-gradient-to-r from-blue-600 to-cyan-500 text-white rounded-lg hover:from-blue-500 hover:to-cyan-400 transition-all"
+              onClick={handleSubmitApproval}
+              className="flex items-center gap-2 px-4 py-2 bg-gradient-to-r from-purple-600 to-pink-500 text-white rounded-lg hover:from-purple-500 hover:to-pink-400 transition-all shadow-lg shadow-purple-600/30"
             >
-              <RefreshCw className="w-4 h-4" />
-              继续模拟
+              <CheckCircle2 className="w-4 h-4" />
+              提交审批
             </button>
           )}
-          {simulating && (
-            <button
-              onClick={() => setSimulating(false)}
-              className="flex items-center gap-2 px-4 py-2 bg-slate-700 text-white rounded-lg hover:bg-slate-600 transition-colors"
-            >
-              <Pause className="w-4 h-4" />
-              暂停
-            </button>
-          )}
+        </div>
+      </div>
+
+      <div className="bg-slate-800/50 rounded-xl p-6 border border-slate-700">
+        <h3 className="text-lg font-semibold text-white mb-4 flex items-center gap-2">
+          <RefreshCw className={`w-5 h-5 text-cyan-400 ${simulating ? 'animate-spin' : ''}`} />
+          任务状态流转
+        </h3>
+        <div className="flex items-center justify-between overflow-x-auto pb-2">
+          {statusFlow.map((step, index) => {
+            const isActive = index === currentStatusIndex;
+            const isCompleted = index < currentStatusIndex;
+            
+            return (
+              <React.Fragment key={step.status}>
+                <div className="flex flex-col items-center min-w-[100px]">
+                  <div
+                    className={`w-12 h-12 rounded-full flex items-center justify-center transition-all duration-500 ${
+                      isCompleted
+                        ? 'bg-green-500 text-white shadow-lg shadow-green-500/30'
+                        : isActive
+                        ? 'bg-blue-500 text-white shadow-lg shadow-blue-500/50 animate-pulse'
+                        : 'bg-slate-700 text-gray-500'
+                    }`}
+                  >
+                    {isCompleted ? (
+                      <CheckCircle2 className="w-6 h-6" />
+                    ) : isActive ? (
+                      <Cpu className="w-6 h-6" />
+                    ) : (
+                      <XCircle className="w-6 h-6" />
+                    )}
+                  </div>
+                  <span
+                    className={`text-xs mt-2 text-center ${
+                      isActive ? 'text-blue-400 font-medium' : isCompleted ? 'text-green-400' : 'text-gray-500'
+                    }`}
+                  >
+                    {step.label}
+                  </span>
+                </div>
+                {index < statusFlow.length - 1 && (
+                  <div
+                    className={`flex-1 h-1 mx-2 min-w-[30px] rounded transition-all duration-500 ${
+                      isCompleted ? 'bg-green-500' : 'bg-slate-700'
+                    }`}
+                  />
+                )}
+              </React.Fragment>
+            );
+          })}
         </div>
       </div>
 
@@ -226,7 +370,7 @@ export const TaskDetailPage: React.FC = () => {
               <Zap className="w-5 h-5 text-yellow-400" />
               模拟进度
             </h3>
-            <div className="flex items-center gap-8">
+            <div className="flex items-center gap-8 flex-wrap">
               <ProgressRing
                 progress={currentSimulation?.progress || 0}
                 size={150}
@@ -234,7 +378,7 @@ export const TaskDetailPage: React.FC = () => {
                 color="#1976D2"
                 label="模拟进度"
               />
-              <div className="flex-1 space-y-4">
+              <div className="flex-1 space-y-4 min-w-[200px]">
                 <div>
                   <div className="flex justify-between text-sm mb-1">
                     <span className="text-gray-400">总粒子数</span>
@@ -251,15 +395,18 @@ export const TaskDetailPage: React.FC = () => {
                   <div className="flex justify-between text-sm">
                     <span className="text-gray-400">预计剩余时间</span>
                     <span className="text-cyan-400 font-mono">
-                      {Math.round((currentSimulation?.monteCarloStats.estimatedTimeRemaining || 0) / 60)} 分钟
+                      {Math.max(0, Math.round((currentSimulation?.monteCarloStats.estimatedTimeRemaining || 0) * (1 - (currentSimulation?.progress || 0) / 100) / 60))} 分钟
                     </span>
                   </div>
                 </div>
-                <div className="h-2 bg-slate-700 rounded-full overflow-hidden">
+                <div className="h-3 bg-slate-700 rounded-full overflow-hidden">
                   <div
-                    className="h-full bg-gradient-to-r from-blue-500 to-cyan-400 transition-all duration-500"
+                    className="h-full bg-gradient-to-r from-blue-500 via-cyan-500 to-green-500 transition-all duration-500 animate-pulse"
                     style={{ width: `${currentSimulation?.progress || 0}%` }}
                   />
+                </div>
+                <div className="text-center text-sm text-gray-400">
+                  {(currentSimulation?.progress || 0).toFixed(1)}% 完成
                 </div>
               </div>
             </div>
@@ -268,9 +415,26 @@ export const TaskDetailPage: React.FC = () => {
           <div className="bg-slate-800/50 rounded-xl p-6 border border-slate-700">
             <h3 className="text-lg font-semibold text-white mb-4 flex items-center gap-2">
               <AlertTriangle className="w-5 h-5 text-orange-400" />
-              敏感节点电荷收集监控
+              电荷收集实时监控
             </h3>
-            <ReactECharts option={chargeChart} style={{ height: '250px' }} theme="dark" />
+            {chargeHistory.length > 0 ? (
+              <ReactECharts option={chargeHistoryChart} style={{ height: '300px' }} theme="dark" />
+            ) : (
+              <div className="h-[300px] flex items-center justify-center text-gray-500">
+                <div className="text-center">
+                  <Cpu className="w-12 h-12 mx-auto mb-3 opacity-30" />
+                  <p>开始模拟后将显示实时电荷收集数据</p>
+                </div>
+              </div>
+            )}
+          </div>
+
+          <div className="bg-slate-800/50 rounded-xl p-6 border border-slate-700">
+            <h3 className="text-lg font-semibold text-white mb-4 flex items-center gap-2">
+              <BarChart3 className="w-5 h-5 text-cyan-400" />
+              当前节点电荷分布
+            </h3>
+            <ReactECharts option={chargeBarChart} style={{ height: '250px' }} theme="dark" />
           </div>
         </div>
 
@@ -303,6 +467,17 @@ export const TaskDetailPage: React.FC = () => {
                 <span className="text-white">{currentTask.device.structure.sensitiveNodes.length}</span>
               </div>
               <div className="flex justify-between">
+                <span className="text-gray-400">粒子类型</span>
+                <span className="text-white">{PARTICLE_TYPE_LABELS[currentTask.radiationParams.particleType]}</span>
+              </div>
+              <div className="flex justify-between">
+                <span className="text-gray-400">能量范围</span>
+                <span className="text-white">
+                  {Math.min(...currentTask.radiationParams.energySpectrum.map(e => e.energy))} - 
+                  {Math.max(...currentTask.radiationParams.energySpectrum.map(e => e.energy))} MeV
+                </span>
+              </div>
+              <div className="flex justify-between">
                 <span className="text-gray-400">目标错误率</span>
                 <span className="text-cyan-400 font-mono">
                   {currentTask.targetErrorRate.toExponential(2)}
@@ -312,11 +487,11 @@ export const TaskDetailPage: React.FC = () => {
                 <span className="text-gray-400">加固迭代次数</span>
                 <span className="text-white">{currentTask.hardeningIterations}</span>
               </div>
-              {currentTask.currentErrorRate && (
+              {currentTask.currentErrorRate !== undefined && (
                 <div className="flex justify-between">
                   <span className="text-gray-400">当前错误率</span>
                   <span
-                    className={`font-mono ${
+                    className={`font-mono font-bold ${
                       currentTask.currentErrorRate > currentTask.targetErrorRate
                         ? 'text-red-400'
                         : 'text-green-400'
@@ -337,8 +512,8 @@ export const TaskDetailPage: React.FC = () => {
                   <div key={iter.id} className="p-3 bg-slate-700/30 rounded-lg">
                     <div className="flex items-center justify-between mb-1">
                       <span className="font-medium text-white">第 {iter.iteration} 轮</span>
-                      <span className="text-xs text-green-400">
-                        - {(((iter.errorRateBefore - iter.errorRateAfter) / iter.errorRateBefore) * 100).toFixed(1)}%
+                      <span className="text-xs text-green-400 font-bold">
+                        ↓ {(((iter.errorRateBefore - iter.errorRateAfter) / iter.errorRateBefore) * 100).toFixed(1)}%
                       </span>
                     </div>
                     <p className="text-xs text-gray-400">{iter.description}</p>
