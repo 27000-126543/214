@@ -197,10 +197,15 @@ export const TaskCreatePage: React.FC = () => {
   };
 
   const handleSubmit = async () => {
-    if (!selectedDevice || !currentUser) return;
+    if (!selectedDevice || !currentUser) {
+      console.warn('⚠️ 缺少必要信息:', { selectedDevice: !!selectedDevice, currentUser: !!currentUser });
+      return;
+    }
 
+    console.log('🚀 开始提交任务...');
     setIsUploading(true);
     setUploadProgress(0);
+    setUploadError(null);
 
     try {
       const taskParams = {
@@ -224,7 +229,22 @@ export const TaskCreatePage: React.FC = () => {
           throw new Error('文件上传失败');
         }
         console.log('✅ 文件上传完成');
+      } else {
+        console.log('📝 无文件上传，直接创建任务');
+        let progress = 0;
+        const interval = setInterval(() => {
+          progress += Math.random() * 30;
+          if (progress >= 100) {
+            progress = 100;
+            clearInterval(interval);
+          }
+          setUploadProgress(Math.min(Math.round(progress), 100));
+        }, 150);
+        await new Promise(resolve => setTimeout(resolve, 800));
+        setUploadProgress(100);
       }
+
+      console.log('📋 任务参数:', taskParams);
 
       const newTask = createTask(
         taskParams.taskName,
@@ -245,10 +265,13 @@ export const TaskCreatePage: React.FC = () => {
       );
 
       console.log('✅ 任务创建成功，任务ID:', newTask.id);
+      console.log('🔀 即将跳转到任务详情页:', `/tasks/${newTask.id}`);
+      
+      await new Promise(resolve => setTimeout(resolve, 500));
       navigate(`/tasks/${newTask.id}`);
     } catch (error) {
       console.error('❌ 任务提交失败:', error);
-      setUploadError('任务提交失败，请重试');
+      setUploadError(error instanceof Error ? error.message : '任务提交失败，请重试');
     } finally {
       setIsUploading(false);
     }
